@@ -1,0 +1,164 @@
+CREATE OR REPLACE TABLE Kimia_Farma.cleaned_kf_final_transaction AS
+SELECT
+  transaction_id,
+  product_id,
+  branch_id,
+  customer_name,
+  PARSE_DATE('%Y-%m-%d', CAST(date AS STRING)) AS date,
+  price,
+  discount_percentage,
+  rating
+FROM Kimia_Farma.`kf final transaction`
+WHERE 
+  price > 0
+  AND discount_percentage BETWEEN 0 AND 1
+  AND rating BETWEEN 1 AND 5
+  AND transaction_id IS NOT NULL
+  AND product_id IS NOT NULL
+  AND branch_id IS NOT NULL;
+
+CREATE OR REPLACE TABLE Kimia_Farma.cleaned_kf_product AS
+SELECT
+  DISTINCT product_id,
+  TRIM(product_name) AS product_name,
+  product_category,
+  price
+FROM Kimia_Farma.`kf product`
+WHERE 
+  price > 0
+  AND product_id IS NOT NULL
+  AND product_name IS NOT NULL
+  AND TRIM(product_name) != '';
+
+CREATE OR REPLACE TABLE Kimia_Farma.cleaned_kf_inventory AS
+SELECT
+  inventory_ID,
+  branch_id,
+  product_id,
+  TRIM(product_name) AS product_name,
+  opname_stock
+FROM Kimia_Farma.`kf inventory`
+WHERE 
+  opname_stock IS NOT NULL
+  AND opname_stock >= 0
+  AND product_id IS NOT NULL
+  AND branch_id IS NOT NULL;
+
+CREATE OR REPLACE TABLE Kimia_Farma.cleaned_kf_kantor_cabang AS
+SELECT
+  branch_id,
+  branch_category,
+  TRIM(branch_name) AS branch_name,
+  TRIM(kota) AS kota,
+  TRIM(provinsi) AS provinsi,
+  rating
+FROM Kimia_Farma.`kf kantor cabang`
+WHERE 
+  rating BETWEEN 1 AND 5
+  AND branch_id IS NOT NULL
+  AND branch_name IS NOT NULL
+  AND kota IS NOT NULL
+  AND provinsi IS NOT NULL;
+
+CREATE OR REPLACE TABLE Kimia_Farma.tbl_analisa_kimia_farma AS
+SELECT 
+  t.transaction_id,
+  t.date,
+  c.branch_id,
+  c.branch_name,
+  c.kota,
+  c.provinsi,
+  c.rating AS rating_cabang,
+  t.customer_name,
+  t.product_id,
+  p.product_name,
+  t.price AS actual_price,
+  t.discount_percentage,
+
+  -- Persentase laba
+  CASE
+    WHEN t.price <= 50000 THEN 0.10
+    WHEN t.price <= 100000 THEN 0.15
+    WHEN t.price <= 300000 THEN 0.20
+    WHEN t.price <= 500000 THEN 0.25
+    ELSE 0.30
+  END AS persentase_gross_laba,
+
+  -- Harga setelah diskon
+  (t.price - (t.price * t.discount_percentage)) AS nett_sales,
+
+  -- Profit
+  ((t.price - (t.price * t.discount_percentage)) *
+    CASE
+      WHEN t.price <= 50000 THEN 0.10
+      WHEN t.price <= 100000 THEN 0.15
+      WHEN t.price <= 300000 THEN 0.20
+      WHEN t.price <= 500000 THEN 0.25
+      ELSE 0.30
+    END) AS nett_profit,
+
+  t.rating AS rating_transaksi
+
+FROM Kimia_Farma.cleaned_kf_final_transaction t
+LEFT JOIN Kimia_Farma.cleaned_kf_product p ON t.product_id = p.product_id
+LEFT JOIN Kimia_Farma.cleaned_kf_kantor_cabang c ON t.branch_id = c.branch_id;
+
+SELECT
+  EXTRACT(YEAR FROM date) AS tahun,
+  ROUND(SUM(nett_sales)) AS total_pendapatan
+FROM Kimia_Farma.tbl_analisa_kimia_farma
+GROUP BY tahun
+ORDER BY tahun;
+
+SELECT
+  provinsi,
+  COUNT(transaction_id) AS jumlah_transaksi
+FROM Kimia_Farma.tbl_analisa_kimia_farma
+GROUP BY provinsi
+ORDER BY jumlah_transaksi DESC
+LIMIT 10;
+
+SELECT
+  provinsi,
+  ROUND(SUM(nett_sales)) AS total_nett_sales
+FROM Kimia_Farma.tbl_analisa_kimia_farma
+GROUP BY provinsi
+ORDER BY total_nett_sales DESC
+LIMIT 10;
+
+SELECT
+  branch_name,
+  kota,
+  provinsi,
+  rating_cabang,
+  ROUND(AVG(rating_transaksi), 2) AS avg_rating_transaksi,
+  COUNT(transaction_id) AS total_transaksi
+FROM Kimia_Farma.tbl_analisa_kimia_farma
+GROUP BY branch_name, kota, provinsi, rating_cabang
+HAVING rating_cabang >= 4.5 AND AVG(rating_transaksi) < 3.5
+ORDER BY rating_cabang DESC, avg_rating_transaksi ASC
+LIMIT 5;
+
+SELECT
+  provinsi,
+  ROUND(SUM(nett_profit)) AS total_profit
+FROM Kimia_Farma.tbl_analisa_kimia_farma
+GROUP BY provinsi
+ORDER BY total_profit DESC;
+
+SELECT
+  COUNT(DISTINCT transaction_id) AS total_transaksi,
+  COUNT(DISTINCT customer_name) AS total_customer,
+  COUNT(DISTINCT product_id) AS total_produk,
+  ROUND(SUM(nett_sales)) AS total_pendapatan,
+  ROUND(SUM(nett_profit)) AS total_profit
+FROM Kimia_Farma.tbl_analisa_kimia_farma;
+
+SELECT
+  rating_transaksi,
+  COUNT(*) AS jumlah
+FROM Kimia_Farma.tbl_analisa_kimia_farma
+GROUP BY rating_transaksi
+ORDER BY rating_transaksi;
+
+
